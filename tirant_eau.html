@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Fond de l'eau</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { height:100%; overflow:hidden; font-family:system-ui,sans-serif; background:#0a1628; color:#e8f4fd; }
+
+/* La carte prend TOUT l'écran */
+#map { position:fixed; top:0; left:0; right:0; bottom:0; z-index:1; }
+
+/* Header fin en haut */
+#header {
+  position:fixed; top:0; left:0; right:0; z-index:10;
+  background:rgba(10,22,40,0.92);
+  border-bottom:1px solid rgba(77,184,232,0.2);
+  padding:8px 14px;
+  display:flex; align-items:center; justify-content:space-between;
+  backdrop-filter:blur(10px);
+  pointer-events:none; /* ne bloque PAS les clics sur la carte */
+}
+#header h1 { font-size:14px; font-weight:700; color:#4db8e8; letter-spacing:.04em; }
+#header .coords { font-size:10px; color:rgba(232,244,253,.5); font-family:monospace; }
+
+/* Bouton GPS en haut à droite - pointer-events:auto pour qu'il soit cliquable */
+#btn-gps {
+  position:fixed; top:8px; right:10px; z-index:20;
+  background:rgba(10,22,40,0.92); border:1px solid rgba(77,184,232,0.3);
+  border-radius:10px; color:#4db8e8; padding:7px 11px;
+  font-size:12px; cursor:pointer; backdrop-filter:blur(10px);
+  pointer-events:auto;
+}
+
+/* Panneau bas - hauteur fixe, ne dépasse pas 45% de l'écran */
+#panel {
+  position:fixed; bottom:0; left:0; right:0; z-index:10;
+  background:rgba(10,22,40,0.95);
+  border-top:1px solid rgba(77,184,232,0.2);
+  padding:12px 14px 16px;
+  backdrop-filter:blur(12px);
+  pointer-events:auto;
+  max-height:45vh;
+  overflow-y:auto;
+}
+
+/* Indicateur "toucher la carte" visible sur la carte */
+#hint {
+  position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+  z-index:5; background:rgba(10,22,40,0.85);
+  border:1px solid rgba(77,184,232,0.3); border-radius:12px;
+  padding:12px 20px; text-align:center; pointer-events:none;
+  font-size:13px; color:#4db8e8;
+}
+
+/* Grille 3 colonnes */
+.grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:10px; }
+.card { background:rgba(255,255,255,.05); border:1px solid rgba(77,184,232,.15);
+        border-radius:9px; padding:8px 6px; text-align:center; }
+.card .lbl { font-size:9px; color:rgba(232,244,253,.5); text-transform:uppercase;
+             letter-spacing:.08em; margin-bottom:3px; }
+.card .val { font-size:22px; font-weight:700; line-height:1; }
+.card .unt { font-size:9px; color:rgba(232,244,253,.4); }
+
+.port-line { font-size:11px; color:#4db8e8; font-weight:600; margin-bottom:8px; }
+
+/* Slider fond */
+.fond-wrap { background:rgba(255,255,255,.04); border:1px solid rgba(77,184,232,.15);
+             border-radius:9px; padding:10px 12px; margin-bottom:10px; }
+.fond-top { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
+.fond-top .lbl { font-size:10px; color:rgba(232,244,253,.5); }
+.fond-top .num { font-size:22px; font-weight:700; color:#a78bfa; font-family:monospace; }
+.fond-top .unt { font-size:10px; color:rgba(232,244,253,.4); }
+input[type=range] { width:100%; accent-color:#a78bfa; height:4px; cursor:pointer; }
+.fond-hint { font-size:9px; color:rgba(232,244,253,.4); margin-top:6px; line-height:1.5; }
+
+/* Étales */
+.etales { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; }
+.etale { background:rgba(255,255,255,.04); border:1px solid rgba(77,184,232,.15);
+         border-radius:9px; padding:7px 10px; }
+.etale .lbl { font-size:9px; color:rgba(232,244,253,.5); margin-bottom:2px; }
+.etale .heure { font-size:16px; font-weight:700; font-family:monospace; }
+.etale .val { font-size:11px; color:rgba(232,244,253,.5); }
+
+/* Barre */
+.bar-wrap { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.bar-bg { flex:1; height:8px; background:rgba(255,255,255,.08); border-radius:4px; overflow:hidden; }
+.bar-fill { height:100%; border-radius:4px; transition:width .6s, background .6s; }
+.bar-lbl { font-size:9px; color:rgba(232,244,253,.4); font-family:monospace; white-space:nowrap; }
+
+/* Alerte */
+.alert { display:none; background:rgba(239,68,68,.15); border:1px solid #ef4444;
+         border-radius:8px; padding:7px; font-size:12px; color:#ef4444;
+         font-weight:700; text-align:center; margin-bottom:8px; }
+
+/* Légende */
+.leg { font-size:8.5px; color:rgba(232,244,253,.35); text-align:center; line-height:1.6; }
+
+/* Bouton photo */
+#btn-photo {
+  position:fixed; top:8px; right:90px; z-index:20;
+  background:rgba(10,22,40,0.92); border:1px solid rgba(167,139,250,0.4);
+  border-radius:10px; color:#a78bfa; padding:7px 11px;
+  font-size:12px; cursor:pointer; backdrop-filter:blur(10px);
+  pointer-events:auto;
+}
+
+/* Panneau résultat sondes */
+#sonde-panel {
+  position:fixed; top:52px; left:50%; transform:translateX(-50%);
+  z-index:20; width:calc(100% - 24px); max-width:400px;
+  background:rgba(10,22,40,0.97); border:1px solid rgba(167,139,250,0.4);
+  border-radius:12px; padding:12px 14px; backdrop-filter:blur(16px);
+  pointer-events:auto;
+}
+#sonde-status { font-size:11px; color:#a78bfa; font-family:monospace;
+                margin-bottom:6px; display:flex; align-items:center; gap:6px; }
+#sonde-result { font-size:12px; color:#e8f4fd; line-height:1.6; }
+#sonde-close { float:right; cursor:pointer; color:rgba(232,244,253,.4);
+               font-size:14px; margin-left:8px; }
+.sonde-val { font-size:22px; font-weight:700; color:#a78bfa;
+             font-family:monospace; display:block; margin:6px 0; }
+
+/* Zoom reminder */
+#zoom-msg {
+  display:none; position:fixed; top:52px; left:50%; transform:translateX(-50%);
+  z-index:15; background:rgba(247,115,22,.9); border-radius:8px;
+  padding:6px 12px; font-size:11px; color:white; font-weight:600;
+  pointer-events:none;
+}
+
+.c-bleu { color:#4db8e8; }
+.c-or   { color:#f0b429; }
+.c-vert { color:#22c55e; }
+.c-ora  { color:#f97316; }
+.c-rouge{ color:#ef4444; }
+.c-vio  { color:#a78bfa; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="header" style="pointer-events:none">
+  <h1>⚓ FOND DE L'EAU</h1>
+  <div class="coords" id="coords">Toucher la carte</div>
+</div>
+
+<button id="btn-photo">📷 Sondes</button>
+<button id="btn-gps">📍 GPS</button>
+<input type="file" id="file-input" accept="image/*" style="display:none">
+<div id="zoom-msg">Zoomez pour voir les sondes (zoom ≥ 12)</div>
+
+<div id="sonde-panel" style="display:none">
+  <div id="sonde-status">
+    <span id="sonde-spin">⏳</span>
+    <span id="sonde-msg">Analyse en cours…</span>
+    <span id="sonde-close" style="float:right;cursor:pointer;color:rgba(232,244,253,.4)">✕</span>
+  </div>
+  <div id="sonde-result"></div>
+</div>
+
+<div id="hint">👆 Toucher la carte<br>pour choisir un point</div>
+
+<div id="panel">
+  <div class="port-line" id="port-line">— Choisir un point sur la carte —</div>
+
+  <div class="alert" id="alert">⚠ PROFONDEUR INSUFFISANTE</div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="lbl">Marée</div>
+      <div class="val c-bleu" id="v-maree">—</div>
+      <div class="unt">m</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Fond (carte)</div>
+      <div class="val c-vio" id="v-fond">0.0</div>
+      <div class="unt">m ZH</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Profondeur</div>
+      <div class="val c-vert" id="v-prof">—</div>
+      <div class="unt">m</div>
+    </div>
+  </div>
+
+  <div class="fond-wrap">
+    <div class="fond-top">
+      <span class="lbl">📏 Fond lu sur la carte</span>
+      <span><span class="num" id="fond-num">0.0</span> <span class="unt">m</span></span>
+    </div>
+    <input type="range" id="sl" min="0" max="40" step="0.5" value="0">
+    <div class="fond-hint">Zoomez (≥12) → lisez la sonde sous votre position → ajustez</div>
+  </div>
+
+  <div class="etales" id="etales" style="display:none">
+    <div class="etale">
+      <div class="lbl">Prochaine PM 🔵</div>
+      <div class="heure c-bleu" id="pm-h">—</div>
+      <div class="val" id="pm-v">—</div>
+    </div>
+    <div class="etale">
+      <div class="lbl">Prochaine BM 🟡</div>
+      <div class="heure c-or" id="bm-h">—</div>
+      <div class="val" id="bm-v">—</div>
+    </div>
+  </div>
+
+  <div class="bar-wrap">
+    <div class="bar-lbl">0</div>
+    <div class="bar-bg"><div class="bar-fill" id="bar" style="width:0%;background:#22c55e"></div></div>
+    <div class="bar-lbl" id="bar-max">40 m</div>
+  </div>
+
+  <div class="leg">
+    🟢 OK · 🟠 Marge &lt; 50 cm · 🔴 Danger (tirant 1.20 m)<br>
+    Sondes OpenSeaMap = mètres au zéro hydrographique
+  </div>
+</div>
+
+<script>
+// ── CARTE ──────────────────────────────────────────────────────────────
+const map = L.map('map', {
+  center: [48.5, -3.2],
+  zoom: 10,
+  zoomControl: false, // on met le zoom ailleurs pour ne pas gêner
+});
+
+// Zoom control en bas à droite pour ne pas gêner le GPS
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+// Fond OSM standard
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© OpenStreetMap', maxZoom: 19, opacity: 0.5
+}).addTo(map);
+
+// OpenSeaMap seamark layer (bouées, dangers, balisage)
+L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', {
+  attribution: '© OpenSeaMap', maxZoom: 18, opacity: 1
+}).addTo(map);
+
+// Couche profondeurs OpenSeaMap (sondes)  
+L.tileLayer('https://t1.openseamap.org/depth/{z}/{x}/{y}.png', {
+  attribution: '© OpenSeaMap depth', maxZoom: 18, opacity: 1,
+  errorTileUrl: '' // silencieux si pas de données
+}).addTo(map);
+
+// (SHOM Balisage retiré — accès restreint sans compte)
+
+// Message zoom
+map.on('zoomend', () => {
+  const z = map.getZoom();
+  document.getElementById('zoom-msg').style.display = z < 12 ? 'block' : 'none';
+});
+
+// ── MARQUEUR POSITION ───────────────────────────────────────────────────
+const posIcon = L.divIcon({
+  html: '<div style="width:18px;height:18px;background:#4db8e8;border:3px solid white;border-radius:50%;box-shadow:0 0 0 6px rgba(77,184,232,.3)"></div>',
+  iconSize: [18,18], iconAnchor: [9,9], className: ''
+});
+let mk = null;
+
+// ── PORTS + MODÈLE HARMONIQUE ───────────────────────────────────────────
+const PORTS = [
+  {name:"Brest",       id:"Brest",        lat:48.383, lng:-4.495},
+  {name:"Saint-Malo",  id:"Saint-Malo",   lat:48.649, lng:-2.025},
+  {name:"Cherbourg",   id:"Cherbourg",    lat:49.650, lng:-1.625},
+  {name:"Roscoff",     id:"Roscoff",      lat:48.726, lng:-3.987},
+  {name:"Paimpol",     id:"Paimpol",      lat:48.778, lng:-3.044},
+  {name:"Morlaix",     id:"Morlaix",      lat:48.578, lng:-3.828},
+  {name:"Lorient",     id:"Lorient",      lat:47.750, lng:-3.367},
+  {name:"Vannes",      id:"Vannes",       lat:47.658, lng:-2.760},
+  {name:"Saint-Nazaire",id:"Saint-Nazaire",lat:47.270,lng:-2.207},
+  {name:"Granville",   id:"Granville",    lat:48.837, lng:-1.597},
+  {name:"Concarneau",  id:"Concarneau",   lat:47.873, lng:-3.917},
+  {name:"Douarnenez",  id:"Douarnenez",   lat:48.098, lng:-4.332},
+  {name:"Perros-Guirec",id:"Perros-Guirec",lat:48.800,lng:-3.443},
+  {name:"Trébeurden", id:"Trebeurden",   lat:48.767, lng:-3.583},
+  {name:"Lannion",     id:"Lannion",      lat:48.730, lng:-3.460},
+];
+const H = {
+  "Brest":         {msl:3.78,M2:2.92,phM2:102,S2:1.01,phS2:138,K1:.12,phK1:280},
+  "Saint-Malo":    {msl:6.20,M2:4.86,phM2:108,S2:1.68,phS2:145,K1:.12,phK1:280},
+  "Cherbourg":     {msl:3.20,M2:2.46,phM2: 88,S2:.80, phS2:125,K1:.10,phK1:270},
+  "Roscoff":       {msl:4.50,M2:3.52,phM2:105,S2:1.22,phS2:142,K1:.12,phK1:280},
+  "Paimpol":       {msl:5.30,M2:4.10,phM2:106,S2:1.42,phS2:143,K1:.12,phK1:280},
+  "Morlaix":       {msl:4.60,M2:3.60,phM2:104,S2:1.25,phS2:141,K1:.12,phK1:280},
+  "Lorient":       {msl:2.78,M2:2.10,phM2: 98,S2:.73, phS2:135,K1:.11,phK1:278},
+  "Vannes":        {msl:2.60,M2:2.00,phM2: 96,S2:.70, phS2:133,K1:.10,phK1:275},
+  "Saint-Nazaire": {msl:3.00,M2:2.30,phM2:100,S2:.80, phS2:137,K1:.11,phK1:277},
+  "Granville":     {msl:7.00,M2:5.50,phM2:110,S2:1.90,phS2:148,K1:.12,phK1:282},
+  "Concarneau":    {msl:2.70,M2:2.05,phM2: 97,S2:.71, phS2:134,K1:.11,phK1:278},
+  "Douarnenez":    {msl:3.20,M2:2.48,phM2:100,S2:.86, phS2:137,K1:.12,phK1:279},
+  "Perros-Guirec": {msl:4.80,M2:3.75,phM2:105,S2:1.30,phS2:142,K1:.12,phK1:280},
+  "Trebeurden":    {msl:4.70,M2:3.68,phM2:104,S2:1.27,phS2:141,K1:.12,phK1:280},
+  "Lannion":       {msl:4.75,M2:3.70,phM2:104,S2:1.28,phS2:141,K1:.12,phK1:280},
+};
+
+const EP = Date.UTC(2000,0,1);
+const d2r = d => d * Math.PI / 180;
+
+function maree(pid, ts) {
+  const h = H[pid]; if (!h) return 0;
+  const t = (ts - EP) / 3600000;
+  return Math.max(0,
+    h.msl
+    + h.M2 * Math.cos(2*Math.PI*t/12.4206 - d2r(h.phM2))
+    + h.S2 * Math.cos(2*Math.PI*t/12      - d2r(h.phS2))
+    + h.K1 * Math.cos(2*Math.PI*t/23.9345 - d2r(h.phK1))
+  );
+}
+function coeff(pid, ts) {
+  const h = H[pid]; if (!h) return 70;
+  return Math.round(70 + Math.cos(2*Math.PI*(ts-EP)/3600000/12 - d2r(h.phS2)) * 50);
+}
+function etales(pid) {
+  const now = Date.now(), step = 10*60*1000;
+  let pm=null, bm=null;
+  const vals = Array.from({length:145},(_,i)=>({t:now+i*step,h:maree(pid,now+i*step)}));
+  for (let i=1;i<vals.length-1;i++) {
+    if (!pm && vals[i].h>=vals[i-1].h && vals[i].h>=vals[i+1].h) pm=vals[i];
+    if (!bm && vals[i].h<=vals[i-1].h && vals[i].h<=vals[i+1].h) bm=vals[i];
+    if (pm && bm) break;
+  }
+  return {pm, bm};
+}
+function hh(ts) {
+  const d=new Date(ts);
+  return d.getHours().toString().padStart(2,'0')+':'+d.getMinutes().toString().padStart(2,'0');
+}
+function haversine(la1,lo1,la2,lo2) {
+  const dL=d2r(la2-la1),dl=d2r(lo2-lo1);
+  const a=Math.sin(dL/2)**2+Math.cos(d2r(la1))*Math.cos(d2r(la2))*Math.sin(dl/2)**2;
+  return 6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+function proche(lat,lng) {
+  let b=null,bd=Infinity;
+  PORTS.forEach(p=>{const d=haversine(lat,lng,p.lat,p.lng);if(d<bd){bd=d;b=p;}});
+  return {port:b,dist:bd};
+}
+
+// ── ÉTAT ────────────────────────────────────────────────────────────────
+let port = null, fond = 0, timer = null;
+const $ = id => document.getElementById(id);
+
+function update() {
+  if (!port) return;
+  const m = maree(port.id, Date.now());
+  const prof = fond + m;
+  const marge = prof - 1.20;
+
+  $('v-maree').textContent = m.toFixed(2);
+  $('v-fond').textContent  = fond.toFixed(1);
+  $('v-prof').textContent  = prof.toFixed(2);
+  $('v-prof').className    = 'val ' + (marge<0?'c-rouge':marge<0.5?'c-ora':'c-vert');
+  $('alert').style.display = marge<0 ? 'block' : 'none';
+
+  const maxP = Math.max(fond + 8, 6);
+  const pct  = Math.min(100, prof / maxP * 100);
+  $('bar').style.width      = pct + '%';
+  $('bar').style.background = marge<0?'#ef4444':marge<0.5?'#f97316':'#22c55e';
+  $('bar-max').textContent  = maxP.toFixed(0) + ' m';
+}
+
+// ── SLIDER ──────────────────────────────────────────────────────────────
+$('sl').addEventListener('input', e => {
+  fond = parseFloat(e.target.value);
+  $('fond-num').textContent = fond.toFixed(1);
+  update();
+});
+
+// ── SÉLECTION POINT ─────────────────────────────────────────────────────
+function select(lat, lng) {
+  // Cacher le hint
+  $('hint').style.display = 'none';
+
+  // Marqueur
+  if (mk) map.removeLayer(mk);
+  mk = L.marker([lat, lng], {icon: posIcon}).addTo(map);
+
+  // Port proche
+  const {port: p, dist} = proche(lat, lng);
+  port = p;
+
+  $('port-line').textContent = 'Réf. marée : ' + p.name
+    + ' (' + (dist<1 ? Math.round(dist*1000)+'m' : dist.toFixed(1)+'km') + ')';
+  $('coords').textContent = lat.toFixed(4)+'°N  '+lng.toFixed(4)+'°E';
+
+  // Étales
+  const {pm, bm} = etales(p.id);
+  if (pm) { $('pm-h').textContent = hh(pm.t); $('pm-v').textContent = pm.h.toFixed(2)+' m'; }
+  if (bm) { $('bm-h').textContent = hh(bm.t); $('bm-v').textContent = bm.h.toFixed(2)+' m'; }
+  $('etales').style.display = 'grid';
+
+  update();
+  if (timer) clearInterval(timer);
+  timer = setInterval(update, 30000);
+
+  // Message zoom si nécessaire
+  if (map.getZoom() < 12) $('zoom-msg').style.display = 'block';
+}
+
+// Clic sur la carte — pointer-events:none sur le header donc ça marche
+map.on('click', e => select(e.latlng.lat, e.latlng.lng));
+
+// ── LECTURE SONDES VIA CLAUDE API ──────────────────────────────────────────
+document.getElementById('btn-photo').addEventListener('click', () => {
+  document.getElementById('file-input').click();
+});
+
+document.getElementById('sonde-close').addEventListener('click', () => {
+  document.getElementById('sonde-panel').style.display = 'none';
+});
+
+document.getElementById('file-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  // Afficher le panneau
+  const panel = document.getElementById('sonde-panel');
+  const spin  = document.getElementById('sonde-spin');
+  const msg   = document.getElementById('sonde-msg');
+  const res   = document.getElementById('sonde-result');
+  panel.style.display = 'block';
+  spin.textContent = '⏳';
+  msg.textContent  = 'Lecture de la carte…';
+  res.innerHTML    = '';
+
+  // Convertir en base64
+  const base64 = await new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.readAsDataURL(file);
+  });
+
+  const mediaType = file.type || 'image/jpeg';
+
+  try {
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 1000,
+        messages: [{
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: mediaType, data: base64 }
+            },
+            {
+              type: 'text',
+              text: `Tu es un expert en cartographie nautique. Analyse cette carte SHOM et réponds en JSON uniquement, sans markdown, sans texte autour.
+Format exact :
+{
+  "zone": "nom de la zone visible",
+  "sondes": [
+    {"lieu": "description courte", "valeur": X.X, "unite": "m"},
+    ...
+  ],
+  "recommandation": X.X,
+  "commentaire": "une phrase"
+}
+- Lis toutes les sondes visibles (chiffres sur l'eau = profondeur en mètres au zéro hydrographique)
+- recommandation = valeur de sonde la plus représentative pour naviguer dans la zone centrale visible
+- Donne 5 à 8 sondes avec leur position approximative`
+            }
+          ]
+        }]
+      })
+    });
+
+    const data = await response.json();
+    const text = data.content.filter(b => b.type === 'text').map(b => b.text).join('');
+
+    // Parser le JSON
+    let parsed;
+    try {
+      parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
+    } catch(e) {
+      throw new Error('Réponse non parseable : ' + text.substring(0, 100));
+    }
+
+    // Afficher les résultats
+    spin.textContent = '✓';
+    msg.textContent  = parsed.zone || 'Analyse terminée';
+
+    let html = '';
+    if (parsed.sondes && parsed.sondes.length) {
+      html += '<table style="width:100%;font-size:11px;margin-bottom:8px;border-collapse:collapse">';
+      parsed.sondes.forEach(s => {
+        html += `<tr>
+          <td style="color:rgba(232,244,253,.6);padding:2px 0">${s.lieu}</td>
+          <td style="text-align:right;font-weight:700;color:#a78bfa;font-family:monospace">${s.valeur} m</td>
+        </tr>`;
+      });
+      html += '</table>';
+    }
+
+    if (parsed.recommandation !== undefined) {
+      html += `<div style="background:rgba(167,139,250,.1);border:1px solid rgba(167,139,250,.3);
+               border-radius:8px;padding:8px 10px;margin-bottom:6px">
+        <div style="font-size:9px;color:rgba(232,244,253,.5);margin-bottom:3px">SONDE RECOMMANDÉE</div>
+        <span class="sonde-val">${parsed.recommandation} m</span>
+        <div style="font-size:10px;color:rgba(232,244,253,.6)">${parsed.commentaire || ''}</div>
+      </div>`;
+
+      // Appliquer automatiquement au curseur
+      const val = Math.min(40, Math.max(0, parseFloat(parsed.recommandation)));
+      document.getElementById('sl').value = val;
+      fond = val;
+      document.getElementById('fond-num').textContent = val.toFixed(1);
+      update();
+      html += '<div style="font-size:9px;color:#22c55e;margin-top:4px">✓ Curseur mis à jour automatiquement</div>';
+    }
+
+    res.innerHTML = html;
+
+  } catch(err) {
+    spin.textContent = '✗';
+    msg.textContent  = 'Erreur';
+    res.innerHTML = `<div style="color:#ef4444;font-size:11px">${err.message}</div>`;
+  }
+
+  // Reset input pour permettre de renvoyer la même image
+  e.target.value = '';
+});
+
+// ── GPS ──────────────────────────────────────────────────────────────────
+$('btn-gps').addEventListener('click', () => {
+  $('btn-gps').textContent = '⏳';
+  if (!navigator.geolocation) {
+    $('btn-gps').textContent = '📍 GPS'; return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      const {latitude:lat, longitude:lng, accuracy:acc} = pos.coords;
+      map.setView([lat, lng], 14);
+      select(lat, lng);
+      $('btn-gps').textContent = '📍 GPS';
+    },
+    () => { $('btn-gps').textContent = '📍 GPS'; },
+    {enableHighAccuracy: true, timeout: 12000}
+  );
+});
+</script>
+</body>
+</html>
